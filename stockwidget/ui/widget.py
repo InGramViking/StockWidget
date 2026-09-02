@@ -11,7 +11,7 @@ from stockwidget.ui.table_model import SimpleTableModel, KLineDelegate
 from stockwidget.ui.drag_mixin import DragBehaviorMixin
 from stockwidget.platform.hotkeys import GlobalHotkeyManager, HotkeyResult
 from stockwidget.data.quotes import request_quote
-from stockwidget.core.formatters import format_volume, format_amount
+from stockwidget.core.formatters import format_volume, format_amount, crypto_precision
 from stockwidget.core.watchlist import normalize_watchlist
 from stockwidget.core.geometry import resolve_restore_position
 from stockwidget.platform.capabilities import (
@@ -457,7 +457,11 @@ class FloatLabel(DragBehaviorMixin, QWidget):
             elif data["current_price"] == data["low_price"]: arrow = "↓"
         k_payload = {"k": (data["opening_price"], data["current_price"], data["high_price"], data["low_price"], data["prev_close"])}
 
-        precision = 3 if type == "基" or market == "us" else 2
+        if market == "crypto":
+            # 加密货币按价格数量级自适应小数位（BTC 2 位 / SHIB 8 位）
+            precision = crypto_precision(data["current_price"])
+        else:
+            precision = 3 if type == "基" or market == "us" else 2
 
         # 浮盈计算（与成本价比较），仅显示百分比
         cost = self.costs.get(code)

@@ -23,6 +23,7 @@ from stockwidget.platform.capabilities import (
     unsupported_tooltip,
 )
 from stockwidget.data.update_check import github_available, project_links
+from stockwidget.data.crypto import CRYPTO_CODES
 
 
 def _parse_positive_cost(value):
@@ -537,8 +538,12 @@ class SettingsDialog(QDialog):
         self._set_code_row(row, code, code, name, checked, cost)
         self.list_codes.blockSignals(False)
 
+    def _merged_codes(self) -> dict:
+        """市场代码表 + 内置加密货币表（加密币不随代码表走 codes-data 分支）。"""
+        return {**self.win.codes_list, **CRYPTO_CODES}
+
     def _entry_for_text(self, text: str) -> dict | None:
-        suggestions = find_suggestions(self.win.codes_list, text, limit=1)
+        suggestions = find_suggestions(self._merged_codes(), text, limit=1)
         return suggestions[0] if suggestions else None
 
     def _resolve_name_for_code(self, value_key: str, display_code: str = "") -> str:
@@ -797,7 +802,7 @@ class SettingsDialog(QDialog):
 
     def _update_suggestions(self, editor: QLineEdit, text: str):
         query = str(text or "").strip()
-        candidates = find_suggestions(self.win.codes_list, query, limit=10)
+        candidates = find_suggestions(self._merged_codes(), query, limit=10)
         labels = []
         self._suggestion_map = {}
         for item in candidates:

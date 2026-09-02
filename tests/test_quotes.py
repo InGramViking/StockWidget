@@ -4,6 +4,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import requests
+
 from stockwidget.data import quotes
 from stockwidget.data.quotes import _em_secid, _sina_code
 
@@ -76,7 +78,65 @@ class SinaVolumeUnitTests(unittest.TestCase):
         self.assertEqual(entry["deals_vol"], 1234)
 
 
-class EastmoneyQuoteTests(unittest.TestCase):
+class CryptoRoutingTests(unittest.TestCase):
+    """request_quote 对加密币（market=="crypto"）的恒走 Gate.io 分流与降级。"""
+
+    @staticmethod
+    def _crypto(code="btc"):
+        return {"market": "crypto", "code": code}
+
+    def test_crypto_routed_to_gate_under_eastmoney_source(self):
+        instruments = {
+            "cryptobtc": self._crypto(),
+            "sh600000": {"market": "sh", "code": "600000"},
+        }
+        gate_data = {"cryptobtc": {"name": "比特币 BTC", "current_price": 77415.2}}
+        em_data = {"sh600000": {"name": "浦发银行"}}
+        with (
+            patch.object(quotes, "request_gateio", return_value=gate_data) as gate,
+            patch.object(quotes, "request_eastmoney", return_value=([True], em_data)) as em,
+        ):
+            data = quotes.request_quote(instruments, source="eastmoney")
+
+        gate.assert_called_once_with({"cryptobtc": self._crypto()})
+        em.assert_called_once_with({"sh600000": {"market": "sh", "code": "600000"}})
+        self.assertEqual(data, {**gate_data, **em_data})
+
+    def test_crypto_routed_to_gate_under_sina_source(self):
+        instruments = {"cryptobtc": self._crypto()}
+        with (
+            patch.object(quotes, "request_gateio", return_value={}) as gate,
+            patch.object(quotes, "request_sina", return_value={}) as sina,
+        ):
+            quotes.request_quote(instruments, source="sina")
+        gate.assert_called_once()
+        # 仅加密时股票源无需发起空请求
+        sina.assert_not_called()
+
+    def test_gate_failure_keeps_stocks(self):
+        instruments = {
+            "cryptobtc": self._crypto(),
+            "sh600000": {"market": "sh", "code": "600000"},
+        }
+        stock_data = {"sh600000": {"name": "浦发银行", "current_price": 9.0}}
+        with (
+            patch.object(quotes, "request_gateio",
+                         side_effect=requests.exceptions.ConnectionError("boom")),
+            patch.object(quotes, "request_sina", return_value=stock_data),
+        ):
+            data = quotes.request_quote(instruments)
+        # 股票兜底:加密行本次缺失,不抛错
+        self.assertEqual(data, stock_data)
+
+    def test_gate_failure_raises_when_only_crypto(self):
+        with (
+            patch.object(quotes, "request_gateio",
+                         side_effect=requests.exceptions.ConnectionError("boom")),
+            patch.object(quotes, "request_sina", return_value={}),
+        ):
+            with self.assertRaises(requests.exceptions.ConnectionError):
+                quotes.request_quote({"cryptobtc": self._crypto()})
+
     @staticmethod
     def _response(payload):
         response = Mock()

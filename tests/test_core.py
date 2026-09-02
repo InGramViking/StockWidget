@@ -55,6 +55,25 @@ class WatchlistTests(unittest.TestCase):
     def test_none_watchlist(self):
         self.assertEqual(normalize_watchlist(None), {})
 
+    def test_crypto_entry_round_trip(self):
+        """加密条目自带元数据,normalize 无需代码表即可保留;旧配置兼容。"""
+        crypto_entry = {
+            "checked": "1",
+            "cost": "60000",
+            "name": "比特币 BTC",
+            "type": "币",
+            "code": "btc",
+            "market": "crypto",
+        }
+        watchlist = normalize_watchlist({"CryptoBTC": crypto_entry})
+        entry = watchlist["cryptobtc"]
+        self.assertEqual(entry["market"], "crypto")
+        self.assertEqual(entry["code"], "btc")
+        self.assertEqual(entry["type"], "币")
+        self.assertEqual(entry["name"], "比特币 BTC")
+        self.assertTrue(entry["checked"])
+        self.assertEqual(entry["cost"], 60000)
+
     def test_old_watchlist_is_hydrated_from_codes(self):
         codes = {
             "sz000001": {

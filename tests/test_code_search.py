@@ -95,5 +95,39 @@ class FindSuggestionsTests(unittest.TestCase):
         self.assertEqual(find_suggestions(CODES, "zzzzzznothing"), [])
 
 
+class CryptoSearchTests(unittest.TestCase):
+    """内置加密货币表与市场代码表合并后参与搜索（设置面板即如此调用）。"""
+
+    def _merged(self):
+        from stockwidget.data.crypto import CRYPTO_CODES
+        return {**CODES, **CRYPTO_CODES}
+
+    def test_search_by_ticker(self):
+        self.assertEqual(find_suggestions(self._merged(), "btc")[0]["key"], "cryptobtc")
+
+    def test_search_by_chinese_name(self):
+        # "比特币" 同时命中 BTC/比特币现金(BCH)，取无歧义的以太坊验证中文名搜索
+        self.assertEqual(find_suggestions(self._merged(), "以太坊")[0]["key"], "cryptoeth")
+        keys = [item["key"] for item in find_suggestions(self._merged(), "比特币", limit=10)]
+        self.assertIn("cryptobtc", keys)
+        self.assertIn("cryptobch", keys)
+
+    def test_search_by_english_name(self):
+        self.assertEqual(find_suggestions(self._merged(), "bitcoin")[0]["key"], "cryptobtc")
+
+    def test_search_by_pinyin(self):
+        self.assertEqual(find_suggestions(self._merged(), "bitebi")[0]["key"], "cryptobtc")
+
+    def test_crypto_metadata_normalizes(self):
+        entry = normalize_stock_entry({"key": "cryptobtc", **self._merged()["cryptobtc"]})
+        self.assertEqual(entry["market"], "crypto")
+        self.assertEqual(entry["code"], "btc")
+        self.assertEqual(entry["type"], "币")
+        self.assertEqual(entry["name"], "比特币 BTC")
+
+    def test_stock_search_unaffected_by_crypto_codes(self):
+        self.assertEqual(find_suggestions(self._merged(), "600519")[0]["key"], "sh600519")
+
+
 if __name__ == "__main__":
     unittest.main()

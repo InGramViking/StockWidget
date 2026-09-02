@@ -2,8 +2,10 @@ from typing import Tuple
 
 import requests
 
+from stockwidget.data.crypto import request_gateio
+
 # =====================================================================
-# 统一行情字典 schema（新浪 / 东财 两套数据源返回格式一致）：
+# 统一行情字典 schema（新浪 / 东财 / Gate.io 三套数据源返回格式一致）：
 #   data[code] = {
 #       "name": str,  "opening_price": float, "prev_close": float,
 #       "current_price": float, "high_price": float, "low_price": float,
@@ -14,9 +16,12 @@ import requests
 #   }
 #   注：换手率 / 量比 是东财独有字段（新浪没有），已在 _new_entry 中预留（注释），
 #       启用东财数据源后取消注释即可填充。
+#   加密货币（market=="crypto"，data/crypto.py）映射：opening/high/low 取
+#       24h 极值，prev_close 由 change_percentage 反推，五档恒为 0。
 # =====================================================================
 
 # 当前启用的实时行情数据源："sina"（默认）/ "eastmoney"
+# 加密货币不受此开关影响，恒走 Gate.io（见 request_quote）。
 DATA_SOURCE = "sina"
 
 _SINA_HEADERS = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"}
@@ -352,8 +357,30 @@ def request_eastmoney(instruments: dict[str, dict]) -> Tuple[list, dict]:
 
 
 def request_quote(instruments: dict[str, dict], source: str = DATA_SOURCE) -> dict:
-    """统一行情入口，使用 watchlist 中的显式 code/market 元数据。"""
-    if source == "eastmoney":
-        _, data = request_eastmoney(instruments)
-        return data
-    return request_sina(instruments)
+    """统一行情入口，使用 watchlist 中的显式 code/market 元数据。
+
+    加密币（market=="crypto"）恒走 Gate.io（data/crypto.py），不受
+    data_source 切换影响；新浪/东财路由对其余市场不识别加密条目，天然隔离。
+
+    降级：Gate.io 失败且有股票兜底时，加密行本次缺失、下轮自动恢复；
+    仅含加密币且 Gate.io 失败时抛 requests.RequestException（由 UI 提示网络错误）。
+    """
+    crypto = {
+        k: v for k, v in instruments.items()
+        if str(v.get("market", "") or "").strip().lower() == "crypto"
+    }
+    stocks = {k: v for k, v in instruments.items() if k not in crypto}
+    data = {}
+    if crypto:
+        try:
+            data.update(request_gateio(crypto))
+        except requests.RequestException:
+            if not stocks:
+                raise
+    if stocks:
+        if source == "eastmoney":
+            _, stock_data = request_eastmoney(stocks)
+        else:
+            stock_data = request_sina(stocks)
+        data.update(stock_data)
+    return data

@@ -81,6 +81,7 @@ stockwidget/
     generated/               #   Qt Designer / pyside6-uic 生成文件
   data/                      # 数据层：行情请求与整理
     quotes.py                #   行情请求与解析（新浪 / 东财）
+    crypto.py                 #   加密货币行情（Gate.io，内置币表）
     code_lists.py            #   代码列表下载 / 缓存 / 兜底
     update_check.py          #   版本更新检查
   core/                      # 功能函数层：纯业务逻辑
@@ -144,6 +145,7 @@ python main.py
 ## 🌐 数据来源 & 网络
 
 * 行情通过 `requests` 从 **新浪财经**接口（`hq.sinajs.cn`）获取；沪深股票和基金代码列表直接从交易所官方接口更新，其他市场沿用东财或新浪接口。
+* 加密货币（设置中添加，如 `btc` / `比特币`）从 **Gate.io** 公共 API（`api.gateio.ws`）获取，无需 API Key，跟随全局刷新间隔更新。
 * 程序仅发起 GET 请求，不包含任何账户/交易操作；请根据自身网络环境决定是否使用代理或更换数据源。
 * 浮窗隐藏时会暂停刷新，显示后自动恢复，减少不必要的请求。
 
