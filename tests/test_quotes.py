@@ -169,7 +169,7 @@ class CryptoRoutingTests(unittest.TestCase):
         instruments = {
             "sh600000": {"market": "sh", "code": "600000", "type": "沪"}
         }
-        with patch.object(quotes.requests, "get", return_value=response) as request:
+        with patch.object(quotes._EM_SESSION, "get", return_value=response) as request:
             _, data = quotes.request_eastmoney(instruments)
 
         self.assertEqual(
@@ -211,7 +211,7 @@ class CryptoRoutingTests(unittest.TestCase):
             "sh600000": {"market": "sh", "code": "600000", "type": "沪"}
         }
         with (
-            patch.object(quotes.requests, "get", return_value=response) as request,
+            patch.object(quotes._EM_SESSION, "get", return_value=response) as request,
             patch.object(quotes, "request_sina") as request_sina,
         ):
             _, data = quotes.request_eastmoney(instruments)

@@ -19,6 +19,9 @@ class SimpleTableModel(QAbstractTableModel):
         self._headers = headers or []
         self._align_right = align_right_cols or []
         self._row_meta = []
+        # 预计算对齐返回值：data() 每轮刷新会被视图反复调用,避免每次现场做枚举组合运算
+        self._align_right_v = Qt.AlignRight | Qt.AlignVCenter
+        self._align_left_v = Qt.AlignLeft | Qt.AlignVCenter
 
     def set_color_scheme(self, use_default: bool, fg: QColor):
         self.default_color = bool(use_default)
@@ -43,7 +46,7 @@ class SimpleTableModel(QAbstractTableModel):
             return "" if isinstance(cell, dict) else str(cell)
 
         if role == Qt.TextAlignmentRole:
-            return (Qt.AlignRight | Qt.AlignVCenter) if c in self._align_right else (Qt.AlignLeft | Qt.AlignVCenter)
+            return self._align_right_v if c in self._align_right else self._align_left_v
 
         if role == Qt.ForegroundRole:
             if not self.default_color:
@@ -66,6 +69,17 @@ class SimpleTableModel(QAbstractTableModel):
         return None
 
     def set_rows_headers(self, rows, headers, meta):
+        if (rows and headers and
+                headers == self._headers and len(rows) == len(self._rows)):
+            # 行列结构未变（仅数值更新）：原位替换并只发 dataChanged，
+            # 避免 begin/endResetModel 让视图丢弃全部布局缓存后整体重建。
+            self._rows = rows
+            self._row_meta = meta
+            self.dataChanged.emit(
+                self.index(0, 0),
+                self.index(len(rows) - 1, len(headers) - 1),
+            )
+            return
         self.beginResetModel()
         self._rows = rows
         self._headers = headers
@@ -74,6 +88,27 @@ class SimpleTableModel(QAbstractTableModel):
 
     def set_align_right_cols(self, cols_idx):
         self._align_right = set(cols_idx or [])
+
+    def width_key(self) -> tuple:
+        """列宽缓存键：每列最宽文本的长度。
+
+        列宽只在文本长度变化时才需要重算；行情数字按固定小数位格式化
+        （如 f"{price:.2f}"），价格在 10.00↔10.01 间跳动时长度不变，
+        据此跳过每轮 resizeColumnsToContents 的全表逐单元格测量。
+        """
+        key = []
+        for c in range(len(self._headers)):
+            m = 1 if self._rows else 0
+            for r in range(len(self._rows)):
+                cell = self._rows[r][c]
+                if isinstance(cell, dict):
+                    # K线载荷不按文本测量宽度
+                    continue
+                n = len(cell)
+                if n > m:
+                    m = n
+            key.append(m)
+        return tuple(key)
 
 
 class KLineDelegate(QStyledItemDelegate):
@@ -122,7 +157,7 @@ class KLineDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setClipRect(cell)
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        # K线全部是横/竖线或矩形,无需抗锯齿(AA 对轴对齐图元无增益,徒增绘制开销)
 
         body_w = max(5, min(int(krect.width() * 0.4 * sc), 10))
         x = krect.center().x()

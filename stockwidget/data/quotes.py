@@ -1,6 +1,7 @@
 from typing import Tuple
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from stockwidget.data.crypto import request_gateio
 
@@ -28,6 +29,18 @@ _SINA_HEADERS = {"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozill
 _EM_HEADERS = {"Referer": "https://quote.eastmoney.com", "User-Agent": "Mozilla/5.0"}
 _EM_QUOTE_URL = "https://push2delay.eastmoney.com/api/qt/ulist.np/get"
 _Z5 = (0, 0, 0, 0, 0)   # 空五档（港美股/期货只有一档或无盘口）
+
+# 常驻 Session：行情每 2 秒刷新一次，复用 TCP 连接避免反复握手与 DNS 解析。
+# max_retries=1 用于容忍服务端断开闲置的 keep-alive 连接。
+# 两个数据源仅由行情后台线程使用（同一时刻只有一个请求），无跨线程并发。
+_SINA_SESSION = requests.Session()
+_SINA_SESSION.headers.update(_SINA_HEADERS)
+_SINA_SESSION.mount("https://", HTTPAdapter(max_retries=1))
+_SINA_SESSION.mount("http://", HTTPAdapter(max_retries=1))
+_EM_SESSION = requests.Session()
+_EM_SESSION.headers.update(_EM_HEADERS)
+_EM_SESSION.mount("https://", HTTPAdapter(max_retries=1))
+_EM_SESSION.mount("http://", HTTPAdapter(max_retries=1))
 
 
 def _as_float(value) -> float:
@@ -258,7 +271,7 @@ def request_sina(instruments: dict[str, dict]) -> dict:
     if not requested:
         return {}
     url = "https://hq.sinajs.cn/list=" + ",".join(labels)
-    response = requests.get(url, headers=_SINA_HEADERS, timeout=3)
+    response = _SINA_SESSION.get(url, timeout=3)
     response.encoding = "gbk"
     for line in response.text.split("\n"):
         if not line or '"' not in line:
@@ -315,10 +328,9 @@ def request_eastmoney(instruments: dict[str, dict]) -> Tuple[list, dict]:
         "fltt": 2,
         "invt": 2,
     }
-    response = requests.get(
+    response = _EM_SESSION.get(
         _EM_QUOTE_URL,
         params=params,
-        headers=_EM_HEADERS,
         timeout=3,
     )
     response.raise_for_status()

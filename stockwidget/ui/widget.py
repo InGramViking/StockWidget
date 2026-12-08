@@ -139,7 +139,10 @@ class FloatLabel(DragBehaviorMixin, QWidget):
         self.table.verticalHeader().setDefaultSectionSize(1)
         self.table.horizontalHeader().setVisible(self.header_visible)
         self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        # 列宽由 _fit_to_contents 按内容显式计算。若表头保持 ResizeToContents 模式,
+        # 每次数据变更后表头都会自动重算列宽(与显式计算重复),且后续读取
+        # columnWidth() 时还会再触发一轮重排,每 2 秒的刷新都会白做多次全表布局。
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
         self.table.setFont(self.font)
         self.table.horizontalHeader().setFont(self.font)
         self.table.horizontalHeader().setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -150,6 +153,17 @@ class FloatLabel(DragBehaviorMixin, QWidget):
         self.vbox.addWidget(self.message_label)
         self._index_updating = False # 市场代码列表后台更新标志
         self._refresh_thread = None  # 后台刷新线程（避免网络请求阻塞 UI）
+        # 上一轮投影结果快照：本轮内容与上轮完全一致时（收盘后/无成交的常见场景）
+        # 跳过整轮表格重建与重排，把每 2 秒一次的空转 CPU 降到接近零。
+        self._last_proj_rows = None
+        self._last_proj_meta = None
+        # 行高仅由字体与行距决定，与行情数据无关：按（行数, 行高）缓存，避免每轮重复设置。
+        self._row_heights_rows = -1
+        self._row_heights_h = -1
+        # 顶部提示状态（文本, 颜色）：相同提示不重复刷新/重排
+        self._last_message = None
+        # 列宽缓存键：字体/内容最宽长度未变时跳过 resizeColumnsToContents
+        self._last_width_key = None
 
         self.model = SimpleTableModel(headers=self.ALL_HEADERS, align_right_cols=[1,2,3,4,5])
         self.model.set_color_scheme(self.default_color, self.fg)
@@ -299,13 +313,24 @@ class FloatLabel(DragBehaviorMixin, QWidget):
     def _apply_row_heights(self):
         fm = self.table.fontMetrics()
         h = fm.height() + max(0, self.line_extra_px)
+        rows = self.model.rowCount()
+        if rows == self._row_heights_rows and h == self._row_heights_h:
+            # 行数与行高都未变：逐行 setRowHeight 会反复触发布局,直接跳过
+            return
+        self._row_heights_rows = rows
+        self._row_heights_h = h
         self.table.verticalHeader().setDefaultSectionSize(h)
-        for r in range(self.model.rowCount()):
+        for r in range(rows):
             self.table.setRowHeight(r, h)
 
     def _fit_to_contents(self):
         self.table.horizontalHeader().setStretchLastSection(False)
-        self.table.resizeColumnsToContents()
+        width_key = self.model.width_key()
+        if width_key != self._last_width_key:
+            # 仅当某列最宽文本的长度变化时才重算列宽；纯数值跳动（10.00↔10.01）
+            # 不会改变文本长度，跳过每轮 resizeColumnsToContents 的逐单元格测量。
+            self._last_width_key = width_key
+            self.table.resizeColumnsToContents()
         self._apply_row_heights()
 
         cols = self.model.columnCount()
@@ -320,7 +345,10 @@ class FloatLabel(DragBehaviorMixin, QWidget):
             total_h += self.table.rowHeight(r)
         self.table.setFixedSize(max(1,total_w), max(1,total_h))
         self.panel.adjustSize()
-        self.resize(self.panel.size())
+        target = self.panel.size()
+        if self.size() != target:
+            # 尺寸没变时跳过窗口 resize,避免整窗（含透明背景合成）重绘
+            self.resize(target)
 
     def _defer_fit(self):
         QTimer.singleShot(0, self._fit_to_contents)
@@ -347,6 +375,11 @@ class FloatLabel(DragBehaviorMixin, QWidget):
         """显示顶部提示；is_error=True 时用红色字体，否则用前景色"""
         text = str(msg) if msg is not None else ""
         color = "#ff6666" if is_error else self.fg.name(QColor.HexRgb)
+        key = (text, color)
+        if key == self._last_message:
+            # 同样的提示（如网络持续故障时每轮刷新都报同一错误）无需重复设置与重排
+            return
+        self._last_message = key
         self.message_label.setStyleSheet(f"color: {color}; padding: 2px 4px;")
         self.message_label.setText(text)
         self.message_label.setVisible(True)
@@ -354,6 +387,9 @@ class FloatLabel(DragBehaviorMixin, QWidget):
 
     def _clear_message(self):
         """清除顶部提示"""
+        self._last_message = None
+        if not self.message_label.isVisible() and self.message_label.text() == "":
+            return
         self.message_label.setVisible(False)
         self.message_label.setText("")
 
@@ -369,6 +405,14 @@ class FloatLabel(DragBehaviorMixin, QWidget):
         for r, row in enumerate(full_rows):
             proj_rows.append([row[h] for h in headers])
             proj_meta.append([sign_data[r][h] for h in headers])
+
+        if (proj_rows == self._last_proj_rows and
+                proj_meta == self._last_proj_meta):
+            # 显示内容与上轮完全一致（收盘后、无成交或数据源返回相同行情的常见场景）：
+            # 跳过模型重建、列宽重算与窗口重排，这是空闲 CPU 的大头。
+            return
+        self._last_proj_rows = proj_rows
+        self._last_proj_meta = proj_meta
 
         # 右对齐：名称、K线、卖一除外
         right_cols = [i for i, h in enumerate(headers) if h not in ("名称", "K线", "卖一")]

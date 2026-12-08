@@ -112,17 +112,17 @@ class RequestGateioTests(unittest.TestCase):
             "cryptoXXX": {"market": "crypto", "code": "xxx"},
             "sh600000": {"market": "sh", "code": "600000"},
         }
-        with patch.object(crypto.requests, "get", return_value=response) as request:
+        with patch.object(crypto._GATE_SESSION, "get", return_value=response) as request:
             data = crypto.request_gateio(instruments)
 
         self.assertEqual(set(data), {"cryptobtc", "cryptoeth"})
         self.assertEqual(request.call_count, 1)
         self.assertEqual(request.call_args.args[0], crypto.GATE_TICKERS_URL)
-        self.assertIn("User-Agent", request.call_args.kwargs["headers"])
+        self.assertIn("User-Agent", crypto._GATE_SESSION.headers)
 
     def test_unknown_whitelisted_pair_missing_is_skipped(self):
         response = _response(_raw(pair="BTC_USDT"))
-        with patch.object(crypto.requests, "get", return_value=response):
+        with patch.object(crypto._GATE_SESSION, "get", return_value=response):
             data = crypto.request_gateio(_instruments("cryptoeth"))
         self.assertEqual(data, {})
 
@@ -143,14 +143,14 @@ class CacheTests(unittest.TestCase):
 
     def test_ttl_hit_skips_network(self):
         response = _response(_raw())
-        with patch.object(crypto.requests, "get", return_value=response) as request:
+        with patch.object(crypto._GATE_SESSION, "get", return_value=response) as request:
             crypto.request_gateio(_instruments("cryptobtc"))
             crypto.request_gateio(_instruments("cryptobtc"))
         self.assertEqual(request.call_count, 1)
 
     def test_expired_ttl_refetches(self):
         response = _response(_raw())
-        with patch.object(crypto.requests, "get", return_value=response) as request:
+        with patch.object(crypto._GATE_SESSION, "get", return_value=response) as request:
             crypto.request_gateio(_instruments("cryptobtc"))
             crypto._gate_cache["ts"] = 0.0  # 手动过期
             crypto.request_gateio(_instruments("cryptobtc"))
@@ -158,7 +158,7 @@ class CacheTests(unittest.TestCase):
 
     def test_failure_clears_cache_and_raises(self):
         with patch.object(
-            crypto.requests, "get",
+            crypto._GATE_SESSION, "get",
             side_effect=requests.exceptions.ConnectionError("boom"),
         ):
             with self.assertRaises(requests.RequestException):

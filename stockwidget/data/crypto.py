@@ -13,6 +13,7 @@ import threading
 import time
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from stockwidget.constants import APP_VERSION
 
@@ -20,6 +21,13 @@ GATE_TICKERS_URL = "https://api.gateio.ws/api/v4/spot/tickers"
 GATE_HEADERS = {"User-Agent": f"StockWidget/{APP_VERSION}"}
 GATE_TIMEOUT = 5         # 秒(实测全量响应约 0.55s,给足余量)
 GATE_CACHE_TTL = 5.0     # 秒：TTL 内复用缓存,请求率约 12 次/分钟
+
+# 常驻 Session：缓存过期后的每次全量请求复用 TCP 连接（避免反复握手/DNS）。
+# 仅由行情后台线程调用（同一时刻一个请求），无跨线程并发。
+# max_retries=1 容忍服务端断开闲置的 keep-alive 连接。
+_GATE_SESSION = requests.Session()
+_GATE_SESSION.headers.update(GATE_HEADERS)
+_GATE_SESSION.mount("https://", HTTPAdapter(max_retries=1))
 
 # 内置加密货币表：(ticker, 英文名, 中文名)。
 # 仅支持 USDT 现货对(BTC_USDT 等)。新增币种在 CRYPTO_ASSETS 与 _CRYPTO_PY 各加一行即可。
@@ -166,7 +174,7 @@ def _fetch_usdt_pairs() -> dict:
     if _gate_cache["pairs"] and now - _gate_cache["ts"] < GATE_CACHE_TTL:
         return _gate_cache["pairs"]
     try:
-        response = requests.get(GATE_TICKERS_URL, headers=GATE_HEADERS, timeout=GATE_TIMEOUT)
+        response = _GATE_SESSION.get(GATE_TICKERS_URL, timeout=GATE_TIMEOUT)
         response.raise_for_status()
         pairs = {}
         for item in response.json() or []:
